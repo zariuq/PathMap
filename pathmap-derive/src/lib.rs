@@ -1,6 +1,6 @@
 use proc_macro::TokenStream;
 use quote::quote;
-use syn::{parse_macro_input, DeriveInput, Data, Fields};
+use syn::{Data, DeriveInput, Fields, parse_macro_input};
 
 // See the docs for `PolyZipper` in `pathmap::zipper::PolyZipper`
 #[proc_macro_derive(PolyZipper)]
@@ -49,19 +49,21 @@ pub fn derive_poly_zipper(input: TokenStream) -> TokenStream {
         }
     });
 
-    let variant_arms: Vec<_> = variants.iter().map(|variant| {
-        let variant_name = &variant.ident;
-        quote! { Self::#variant_name(inner) }
-    }).collect();
+    let variant_arms: Vec<_> = variants
+        .iter()
+        .map(|variant| {
+            let variant_name = &variant.ident;
+            quote! { Self::#variant_name(inner) }
+        })
+        .collect();
 
-    let inner_types: Vec<_> = variants.iter().map(|variant| {
-        match &variant.fields {
-            Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
-                &fields.unnamed[0].ty
-            }
+    let inner_types: Vec<_> = variants
+        .iter()
+        .map(|variant| match &variant.fields {
+            Fields::Unnamed(fields) if fields.unnamed.len() == 1 => &fields.unnamed[0].ty,
             _ => panic!("Each variant must have exactly one unnamed field"),
-        }
-    }).collect();
+        })
+        .collect();
 
     // Generate Zipper trait implementation
     let zipper_impl = {

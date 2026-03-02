@@ -1,13 +1,13 @@
-use std::collections::HashMap;
-use std::fmt::Debug;
-use std::hash::{Hash, DefaultHasher, Hasher};
-use std::io::{self, Write};
-use smallvec::{SmallVec, ToSmallVec};
+use crate::TrieValue;
 use crate::alloc::Allocator;
 use crate::trie_map::PathMap;
-use crate::trie_node::{TaggedNodeRef, TrieNodeODRc, NODE_ITER_FINISHED};
+use crate::trie_node::{NODE_ITER_FINISHED, TaggedNodeRef, TrieNodeODRc};
 use crate::zipper::*;
-use crate::TrieValue;
+use smallvec::{SmallVec, ToSmallVec};
+use std::collections::HashMap;
+use std::fmt::Debug;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::{self, Write};
 
 /// Configuration settings for rendering a graph of a `pathmap` trie
 pub struct DrawConfig {
@@ -27,7 +27,7 @@ pub struct DrawConfig {
 
 impl Default for DrawConfig {
     fn default() -> Self {
-        Self{
+        Self {
             ascii: false,
             hide_value_paths: false,
             minimize_values: false,
@@ -47,7 +47,11 @@ struct NodeMeta {
 
 #[derive(Debug)]
 enum NodeType {
-    Dense, Pair, Tiny, Empty, Cell
+    Dense,
+    Pair,
+    Tiny,
+    Empty,
+    Cell,
 }
 
 enum DrawCmd {
@@ -63,14 +67,22 @@ enum DrawCmd {
 struct DrawState {
     root: usize,
     nodes: HashMap<u64, NodeMeta>,
-    cmds: Vec<DrawCmd>
+    cmds: Vec<DrawCmd>,
 }
 
 /// Output [Mermaid](https://mermaid.js.org) markup commands to render a graph of the trie
 /// within the provided [PathMap]s
-pub fn viz_maps<V : TrieValue + Debug + Hash, W: Write>(btms: &[PathMap<V>], dc: &DrawConfig, mut out: W) -> io::Result<()> {
+pub fn viz_maps<V: TrieValue + Debug + Hash, W: Write>(
+    btms: &[PathMap<V>],
+    dc: &DrawConfig,
+    mut out: W,
+) -> io::Result<()> {
     writeln!(out, "flowchart LR")?;
-    let mut ds = DrawState{ root: 0, nodes: HashMap::new(), cmds: vec![] };
+    let mut ds = DrawState {
+        root: 0,
+        nodes: HashMap::new(),
+        cmds: vec![],
+    };
 
     if dc.logical {
         for btm in btms.iter() {
@@ -94,13 +106,19 @@ pub fn viz_maps<V : TrieValue + Debug + Hash, W: Write>(btms: &[PathMap<V>], dc:
             DrawCmd::Map(map_idx, root_node_addr) => {
                 if dc.logical {
                     //Draw the map *as* its root node
-                    writeln!(out, "g{root_node_addr}@{{ shape: cylinder, label: \"PathMap[{map_idx}]\"}}")?;
+                    writeln!(
+                        out,
+                        "g{root_node_addr}@{{ shape: cylinder, label: \"PathMap[{map_idx}]\"}}"
+                    )?;
                 } else {
                     //Draw the map connecting to its root node
-                    writeln!(out, "m{map_idx}@{{ shape: cylinder, label: \"PathMap[{map_idx}]\"}}")?;
+                    writeln!(
+                        out,
+                        "m{map_idx}@{{ shape: cylinder, label: \"PathMap[{map_idx}]\"}}"
+                    )?;
                     writeln!(out, "m{map_idx} --> g{root_node_addr}")?;
                 }
-            },
+            }
             DrawCmd::Node(address, ntype) => {
                 if !dc.logical {
                     //Render the node as a box
@@ -114,18 +132,24 @@ pub fn viz_maps<V : TrieValue + Debug + Hash, W: Write>(btms: &[PathMap<V>], dc:
                 } else {
                     //Render it as a tiny dot (as small as Mermaid will draw)
                     let color = if let Some(meta) = ds.nodes.get(&address) {
-                       color_for_bitmask(meta.shared)
+                        color_for_bitmask(meta.shared)
                     } else {
                         "black"
                     };
                     writeln!(out, "g{address}@{{ shape: circle, label: \".\"}}")?;
-                    writeln!(out, "style g{address} fill:{color},stroke:none,color:transparent,font-size:0px")?;
+                    writeln!(
+                        out,
+                        "style g{address} fill:{color},stroke:none,color:transparent,font-size:0px"
+                    )?;
                 }
             }
             DrawCmd::Edge(src, dst, key_bytes) => {
                 let debug_jump = format!("{:?}", key_bytes);
-                let jump = if dc.ascii { std::str::from_utf8(&key_bytes[..]).unwrap_or_else(|_| debug_jump.as_str()) }
-                else { debug_jump.as_str() };
+                let jump = if dc.ascii {
+                    std::str::from_utf8(&key_bytes[..]).unwrap_or_else(|_| debug_jump.as_str())
+                } else {
+                    debug_jump.as_str()
+                };
 
                 if jump.len() > 0 {
                     writeln!(out, "g{src} --\"{jump:?}\"--> g{dst}")?;
@@ -134,10 +158,15 @@ pub fn viz_maps<V : TrieValue + Debug + Hash, W: Write>(btms: &[PathMap<V>], dc:
                 }
             }
             DrawCmd::Value(parent, address, key_bytes) => {
-                if dc.hide_value_paths { continue }
+                if dc.hide_value_paths {
+                    continue;
+                }
                 let debug_jump = format!("{:?}", key_bytes);
-                let jump = if dc.ascii { std::str::from_utf8(&key_bytes[..]).unwrap_or_else(|_| debug_jump.as_str()) }
-                else { debug_jump.as_str() };
+                let jump = if dc.ascii {
+                    std::str::from_utf8(&key_bytes[..]).unwrap_or_else(|_| debug_jump.as_str())
+                } else {
+                    debug_jump.as_str()
+                };
 
                 let address_string = format!("{parent}");
                 let address_str = address_string.as_str();
@@ -145,20 +174,32 @@ pub fn viz_maps<V : TrieValue + Debug + Hash, W: Write>(btms: &[PathMap<V>], dc:
                 let value_address_string = format!("{address:p}");
                 let value_address_str = value_address_string.as_str();
 
-                let show_v = format!("{:?}", unsafe{ (address as *const V).as_ref().unwrap() });
+                let show_v = format!("{:?}", unsafe { (address as *const V).as_ref().unwrap() });
 
                 if jump.len() > 0 {
-                    writeln!(out, "g{address_str} --\"{jump:?}\"--> v{value_address_str}{address_str}")?;
+                    writeln!(
+                        out,
+                        "g{address_str} --\"{jump:?}\"--> v{value_address_str}{address_str}"
+                    )?;
                 } else {
                     writeln!(out, "g{address_str} --> v{value_address_str}{address_str}")?;
                 }
                 if dc.minimize_values {
-                    writeln!(out, "v{value_address_str}{address_str}@{{ shape: circle, label: \".\"}}")?;
-                    writeln!(out, "style v{value_address_str}{address_str} fill:black,stroke:none,color:transparent,font-size:0px")?;
+                    writeln!(
+                        out,
+                        "v{value_address_str}{address_str}@{{ shape: circle, label: \".\"}}"
+                    )?;
+                    writeln!(
+                        out,
+                        "style v{value_address_str}{address_str} fill:black,stroke:none,color:transparent,font-size:0px"
+                    )?;
                 } else {
-                    writeln!(out, "v{value_address_str}{address_str}@{{ shape: rounded, label: \"{show_v}\" }}")?;
+                    writeln!(
+                        out,
+                        "v{value_address_str}{address_str}@{{ shape: rounded, label: \"{show_v}\" }}"
+                    )?;
                 }
-            },
+            }
         }
     }
     Ok(())
@@ -166,19 +207,22 @@ pub fn viz_maps<V : TrieValue + Debug + Hash, W: Write>(btms: &[PathMap<V>], dc:
 
 fn color_for_bitmask(mask: u64) -> &'static str {
     match mask {
-        0b000 => { "black" }
-        0b100 => { "red" }
-        0b010 => { "green" }
-        0b001 => { "blue" }
-        0b011 => { "#0aa" }
-        0b101 => { "#a0a" }
-        0b110 => { "#aa0" }
-        0b111 => { "gray" }
-        _ => todo!()
+        0b000 => "black",
+        0b100 => "red",
+        0b010 => "green",
+        0b001 => "blue",
+        0b011 => "#0aa",
+        0b101 => "#a0a",
+        0b110 => "#aa0",
+        0b111 => "gray",
+        _ => todo!(),
     }
 }
 
-fn pre_init_node_hashes<V : TrieValue + Debug + Hash, A : Allocator>(node: &TrieNodeODRc<V, A>, ds: &mut DrawState) {
+fn pre_init_node_hashes<V: TrieValue + Debug + Hash, A: Allocator>(
+    node: &TrieNodeODRc<V, A>,
+    ds: &mut DrawState,
+) {
     if update_node_hash(node, ds) {
         let node_ref = node.as_tagged();
         let mut token = node_ref.new_iter_token();
@@ -194,11 +238,21 @@ fn pre_init_node_hashes<V : TrieValue + Debug + Hash, A : Allocator>(node: &Trie
 
 /// Updates the node hash table for a single node.  Returns `true` if a new hash entry was
 /// created, indicating the calling code should descend the subtrie recursively
-fn update_node_hash<V : TrieValue + Debug + Hash, A : Allocator>(node: &TrieNodeODRc<V, A>, ds: &mut DrawState) -> bool {
+fn update_node_hash<V: TrieValue + Debug + Hash, A: Allocator>(
+    node: &TrieNodeODRc<V, A>,
+    ds: &mut DrawState,
+) -> bool {
     let node_addr = node.shared_node_id();
     match ds.nodes.get_mut(&node_addr) {
         None => {
-            ds.nodes.insert(node_addr, NodeMeta{ shared: 1 << ds.root, ref_cnt: 1, taken: false });
+            ds.nodes.insert(
+                node_addr,
+                NodeMeta {
+                    shared: 1 << ds.root,
+                    ref_cnt: 1,
+                    taken: false,
+                },
+            );
             true
         }
         Some(meta) => {
@@ -209,7 +263,14 @@ fn update_node_hash<V : TrieValue + Debug + Hash, A : Allocator>(node: &TrieNode
     }
 }
 
-fn viz_zipper_logical<V : TrieValue + Debug + Hash, Z: zipper_priv::ZipperPriv + ZipperMoving + ZipperIteration + ZipperValues<V>>(mut z: Z, dc: &DrawConfig, ds: &mut DrawState) {
+fn viz_zipper_logical<
+    V: TrieValue + Debug + Hash,
+    Z: zipper_priv::ZipperPriv + ZipperMoving + ZipperIteration + ZipperValues<V>,
+>(
+    mut z: Z,
+    dc: &DrawConfig,
+    ds: &mut DrawState,
+) {
     let root_focus = z.get_focus();
     let root_node = root_focus.borrow().unwrap();
     let root_node_id = hash_pair(root_node.shared_node_id(), &[]);
@@ -267,14 +328,21 @@ fn viz_zipper_logical<V : TrieValue + Debug + Hash, Z: zipper_priv::ZipperPriv +
         }
 
         //See if we have met one of the conditions to push a node onto the graph stack
-        if z.child_count() > 1 || (z.is_val() && z.child_count() == 1 && !dc.hide_value_paths) || node_is_shared {
+        if z.child_count() > 1
+            || (z.is_val() && z.child_count() == 1 && !dc.hide_value_paths)
+            || node_is_shared
+        {
             let parent_node_id = graph_stack.last().unwrap().1;
             let edge_path = &path[graph_stack.last().unwrap().0..];
 
             let graph_node_id = hash_pair(node_addr, node_key);
             graph_stack.push((z.path().len(), graph_node_id));
 
-            ds.cmds.push(DrawCmd::Edge(parent_node_id, graph_node_id, edge_path.to_smallvec()));
+            ds.cmds.push(DrawCmd::Edge(
+                parent_node_id,
+                graph_node_id,
+                edge_path.to_smallvec(),
+            ));
             if !skip_node {
                 ds.cmds.push(DrawCmd::Node(graph_node_id, NodeType::Cell));
             }
@@ -284,7 +352,11 @@ fn viz_zipper_logical<V : TrieValue + Debug + Hash, Z: zipper_priv::ZipperPriv +
         let edge_path = &path[graph_stack.last().unwrap().0..];
 
         if let Some(v) = z.val() {
-            ds.cmds.push(DrawCmd::Value(graph_node_id, (v as *const V).cast(), edge_path.to_smallvec()));
+            ds.cmds.push(DrawCmd::Value(
+                graph_node_id,
+                (v as *const V).cast(),
+                edge_path.to_smallvec(),
+            ));
         }
     }
 }
@@ -301,24 +373,33 @@ fn hash_pair(addr: u64, key: &[u8]) -> u64 {
     }
 }
 
-fn viz_map_physical<V : TrieValue + Debug + Hash, A : Allocator>(map: &PathMap<V, A>, dc: &DrawConfig, ds: &mut DrawState) {
+fn viz_map_physical<V: TrieValue + Debug + Hash, A: Allocator>(
+    map: &PathMap<V, A>,
+    dc: &DrawConfig,
+    ds: &mut DrawState,
+) {
     let root_node = map.root().unwrap();
-    ds.cmds.push(DrawCmd::Map(ds.root, root_node.shared_node_id()));
+    ds.cmds
+        .push(DrawCmd::Map(ds.root, root_node.shared_node_id()));
     update_node_hash(root_node, ds);
     viz_node_physical(root_node, dc, ds);
 }
 
-fn viz_node_physical<V : TrieValue + Debug + Hash, A : Allocator>(n: &TrieNodeODRc<V, A>, dc: &DrawConfig, ds: &mut DrawState) {
+fn viz_node_physical<V: TrieValue + Debug + Hash, A: Allocator>(
+    n: &TrieNodeODRc<V, A>,
+    dc: &DrawConfig,
+    ds: &mut DrawState,
+) {
     let address = n.shared_node_id();
 
     let bn = n.as_tagged();
     let ntype = match bn {
-        TaggedNodeRef::DenseByteNode(_) => { NodeType::Dense }
-        TaggedNodeRef::LineListNode(_) => { NodeType::Pair }
-        TaggedNodeRef::TinyRefNode(_) => { NodeType::Tiny }
+        TaggedNodeRef::DenseByteNode(_) => NodeType::Dense,
+        TaggedNodeRef::LineListNode(_) => NodeType::Pair,
+        TaggedNodeRef::TinyRefNode(_) => NodeType::Tiny,
         // TaggedNodeRef::BridgeNode(_) => { NodeType::Bridge }
-        TaggedNodeRef::CellByteNode(_) => { NodeType::Cell }
-        TaggedNodeRef::EmptyNode => { NodeType::Empty }
+        TaggedNodeRef::CellByteNode(_) => NodeType::Cell,
+        TaggedNodeRef::EmptyNode => NodeType::Empty,
     };
     ds.cmds.push(DrawCmd::Node(address, ntype));
 
@@ -329,14 +410,22 @@ fn viz_node_physical<V : TrieValue + Debug + Hash, A : Allocator>(n: &TrieNodeOD
 
         if let Some(r) = rec {
             let other_address = r.shared_node_id();
-            ds.cmds.push(DrawCmd::Edge(address, other_address, key_bytes.to_smallvec()));
+            ds.cmds.push(DrawCmd::Edge(
+                address,
+                other_address,
+                key_bytes.to_smallvec(),
+            ));
             if update_node_hash(r, ds) {
                 viz_node_physical(r, dc, ds);
             }
         }
 
         if let Some(v) = value {
-            ds.cmds.push(DrawCmd::Value(address, (v as *const V).cast(), key_bytes.to_smallvec()));
+            ds.cmds.push(DrawCmd::Value(
+                address,
+                (v as *const V).cast(),
+                key_bytes.to_smallvec(),
+            ));
         }
 
         token = new_token;
@@ -345,17 +434,42 @@ fn viz_node_physical<V : TrieValue + Debug + Hash, A : Allocator>(n: &TrieNodeOD
 
 #[cfg(test)]
 mod test {
-    use crate::zipper::{ZipperCreation, ZipperMoving, ZipperWriting};
     use super::*;
+    use crate::zipper::{ZipperCreation, ZipperMoving, ZipperWriting};
 
     #[test]
     fn small_viz() {
         let mut btm = PathMap::new();
-        let rs = ["arrow", "bow", "cannon", "roman", "romane", "romanus", "romulus", "rubens", "ruber", "rubicon", "rubicundus", "rom'i"];
-        rs.iter().enumerate().for_each(|(i, r)| { btm.insert(r.as_bytes(), i); });
+        let rs = [
+            "arrow",
+            "bow",
+            "cannon",
+            "roman",
+            "romane",
+            "romanus",
+            "romulus",
+            "rubens",
+            "ruber",
+            "rubicon",
+            "rubicundus",
+            "rom'i",
+        ];
+        rs.iter().enumerate().for_each(|(i, r)| {
+            btm.insert(r.as_bytes(), i);
+        });
 
         let mut out_buf = Vec::new();
-        viz_maps(&[btm], &DrawConfig{ ascii: true, hide_value_paths: false, minimize_values: false, logical: false }, &mut out_buf).unwrap();
+        viz_maps(
+            &[btm],
+            &DrawConfig {
+                ascii: true,
+                hide_value_paths: false,
+                minimize_values: false,
+                logical: false,
+            },
+            &mut out_buf,
+        )
+        .unwrap();
         // println!("{}", String::from_utf8_lossy(&out_buf));
     }
 
@@ -363,10 +477,22 @@ mod test {
     fn logical_viz_tiny() {
         let mut btm = PathMap::new();
         let rs = ["arrow", "bow", "cannon"];
-        rs.iter().for_each(|path| { btm.insert(path.as_bytes(), ()); });
+        rs.iter().for_each(|path| {
+            btm.insert(path.as_bytes(), ());
+        });
 
         let mut out_buf = Vec::new();
-        viz_maps(&[btm], &DrawConfig{ ascii: true, hide_value_paths: false, minimize_values: true, logical: true }, &mut out_buf).unwrap();
+        viz_maps(
+            &[btm],
+            &DrawConfig {
+                ascii: true,
+                hide_value_paths: false,
+                minimize_values: true,
+                logical: true,
+            },
+            &mut out_buf,
+        )
+        .unwrap();
         // println!("{}", String::from_utf8_lossy(&out_buf));
     }
 
@@ -375,7 +501,9 @@ mod test {
     fn logical_viz_4x4() {
         let bytes = [b'a', b'b', b'c', b'd'];
         let mut l3_map = PathMap::new();
-        bytes.iter().for_each(|&byte| { l3_map.insert(&[byte], ()); });
+        bytes.iter().for_each(|&byte| {
+            l3_map.insert(&[byte], ());
+        });
         let mut l2_map = PathMap::new();
         let mut wz = l2_map.write_zipper();
         bytes.iter().for_each(|&byte| {
@@ -402,18 +530,53 @@ mod test {
         drop(wz);
 
         let mut out_buf = Vec::new();
-        viz_maps(&[l0_map], &DrawConfig{ ascii: true, hide_value_paths: false, minimize_values: true, logical: true }, &mut out_buf).unwrap();
+        viz_maps(
+            &[l0_map],
+            &DrawConfig {
+                ascii: true,
+                hide_value_paths: false,
+                minimize_values: true,
+                logical: true,
+            },
+            &mut out_buf,
+        )
+        .unwrap();
         // println!("{}", String::from_utf8_lossy(&out_buf));
     }
 
     #[test]
     fn logical_viz_small() {
         let mut btm = PathMap::new();
-        let rs = ["arrow", "bow", "cannon", "roman", "romane", "romanus", "romulus", "rubens", "ruber", "rubicon", "rubicundus", "rom'i"];
-        rs.iter().enumerate().for_each(|(i, r)| { btm.insert(r.as_bytes(), i); });
+        let rs = [
+            "arrow",
+            "bow",
+            "cannon",
+            "roman",
+            "romane",
+            "romanus",
+            "romulus",
+            "rubens",
+            "ruber",
+            "rubicon",
+            "rubicundus",
+            "rom'i",
+        ];
+        rs.iter().enumerate().for_each(|(i, r)| {
+            btm.insert(r.as_bytes(), i);
+        });
 
         let mut out_buf = Vec::new();
-        viz_maps(&[btm], &DrawConfig{ ascii: true, hide_value_paths: false, minimize_values: false, logical: true }, &mut out_buf).unwrap();
+        viz_maps(
+            &[btm],
+            &DrawConfig {
+                ascii: true,
+                hide_value_paths: false,
+                minimize_values: false,
+                logical: true,
+            },
+            &mut out_buf,
+        )
+        .unwrap();
         // println!("{}", String::from_utf8_lossy(&out_buf));
     }
 
@@ -421,7 +584,17 @@ mod test {
     fn joined_viz() {
         let mut a = PathMap::<usize>::new();
         let mut b = PathMap::<usize>::new();
-        let rs = ["Abbotsford", "Abbottabad", "Abcoude", "Abdul Hakim", "Abdulino", "Abdullahnagar", "Abdurahmoni Jomi", "Abejorral", "Abelardo Luz"];
+        let rs = [
+            "Abbotsford",
+            "Abbottabad",
+            "Abcoude",
+            "Abdul Hakim",
+            "Abdulino",
+            "Abdullahnagar",
+            "Abdurahmoni Jomi",
+            "Abejorral",
+            "Abelardo Luz",
+        ];
         for (i, path) in rs.into_iter().enumerate() {
             if i % 2 == 0 {
                 a.insert(path, i);
@@ -433,7 +606,17 @@ mod test {
         let joined = a.join(&b);
 
         let mut out_buf = Vec::new();
-        viz_maps(&[a, b, joined], &DrawConfig{ ascii: true, hide_value_paths: false, minimize_values: false, logical: false }, &mut out_buf).unwrap();
+        viz_maps(
+            &[a, b, joined],
+            &DrawConfig {
+                ascii: true,
+                hide_value_paths: false,
+                minimize_values: false,
+                logical: false,
+            },
+            &mut out_buf,
+        )
+        .unwrap();
         // println!("{}", String::from_utf8_lossy(&out_buf));
     }
 
@@ -450,7 +633,12 @@ mod test {
         m3_path.extend(m3_symbol);
         let mut m3_zipper = zh.write_zipper_at_exclusive_path(&m3_path[..]).unwrap();
         m3_zipper.descend_to(b"<4>");
-        m3_zipper.graft_map(crate::utils::ints::gen_int_range::<(), 4, u32>(3, n as u32, 3, ()));
+        m3_zipper.graft_map(crate::utils::ints::gen_int_range::<(), 4, u32>(
+            3,
+            n as u32,
+            3,
+            (),
+        ));
         m3_zipper.reset();
 
         let mut m5_path = b"[2]".to_vec();
@@ -459,7 +647,12 @@ mod test {
         m5_path.extend(m5_symbol);
         let mut m5_zipper = zh.write_zipper_at_exclusive_path(&m5_path[..]).unwrap();
         m5_zipper.descend_to(b"<4>");
-        m5_zipper.graft_map(crate::utils::ints::gen_int_range::<(), 4, u32>(5, n as u32, 5, ()));
+        m5_zipper.graft_map(crate::utils::ints::gen_int_range::<(), 4, u32>(
+            5,
+            n as u32,
+            5,
+            (),
+        ));
         m5_zipper.reset();
 
         let mut r_path = b"[2]".to_vec();
@@ -468,7 +661,12 @@ mod test {
         r_path.extend(r_symbol);
         let mut r_zipper = zh.write_zipper_at_exclusive_path(&r_path[..]).unwrap();
         r_zipper.descend_to(b"<4>");
-        r_zipper.graft_map(crate::utils::ints::gen_int_range::<(), 4, u32>(1, n as u32, 1, ()));
+        r_zipper.graft_map(crate::utils::ints::gen_int_range::<(), 4, u32>(
+            1,
+            n as u32,
+            1,
+            (),
+        ));
         r_zipper.reset();
 
         let mut m35_path = b"[2]".to_vec();
@@ -556,8 +754,17 @@ mod test {
         // println!("space size {}", space.val_count());
 
         let mut out_buf = Vec::new();
-        viz_maps(&[space], &DrawConfig{ ascii: false, hide_value_paths: true, minimize_values: true, logical: false }, &mut out_buf).unwrap();
+        viz_maps(
+            &[space],
+            &DrawConfig {
+                ascii: false,
+                hide_value_paths: true,
+                minimize_values: true,
+                logical: false,
+            },
+            &mut out_buf,
+        )
+        .unwrap();
         // println!("{}", String::from_utf8_lossy(&out_buf));
     }
-
 }
