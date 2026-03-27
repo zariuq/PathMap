@@ -1,13 +1,13 @@
-#![allow(warnings)] 
+#![allow(warnings)]
 
-use crate::alloc::Allocator;
-use crate::utils::ByteMask;
 use crate::PathMap;
-use crate::trie_node::*;
-use crate::zipper::*;
-use crate::ring::{AlgebraicStatus, DistributiveLattice, Lattice};
 use crate::TrieValue;
+use crate::alloc::Allocator;
+use crate::ring::{AlgebraicStatus, DistributiveLattice, Lattice};
+use crate::trie_node::*;
+use crate::utils::ByteMask;
 use crate::write_zipper::write_zipper_priv::WriteZipperPriv;
+use crate::zipper::*;
 
 #[cfg(feature = "serialization")]
 pub mod serialization;
@@ -15,20 +15,28 @@ pub mod serialization;
 pub mod tree_serialization;
 
 struct FullZipper {
-    path: Vec<u8>
+    path: Vec<u8>,
 }
 
 impl Zipper for FullZipper {
-    fn path_exists(&self) -> bool { true }
-    fn is_val(&self) -> bool { true }
-    fn child_count(&self) -> usize { 256 }
-    fn child_mask(&self) -> ByteMask { [!0u64, !0u64, !0u64, !0u64].into() }
+    fn path_exists(&self) -> bool {
+        true
+    }
+    fn is_val(&self) -> bool {
+        true
+    }
+    fn child_count(&self) -> usize {
+        256
+    }
+    fn child_mask(&self) -> ByteMask {
+        [!0u64, !0u64, !0u64, !0u64].into()
+    }
 }
 
 impl ZipperPathBuffer for FullZipper {
     unsafe fn origin_path_assert_len(&self, len: usize) -> &[u8] {
         assert!(len <= self.path.capacity());
-        unsafe{ core::slice::from_raw_parts(self.path.as_ptr(), len) }
+        unsafe { core::slice::from_raw_parts(self.path.as_ptr(), len) }
     }
 
     fn prepare_buffers(&mut self) {
@@ -40,10 +48,18 @@ impl ZipperPathBuffer for FullZipper {
 }
 
 impl ZipperMoving for FullZipper {
-    fn at_root(&self) -> bool { self.path.len() == 0 }
-    fn reset(&mut self) { self.path.clear() }
-    fn path(&self) -> &[u8] { &self.path[..] }
-    fn val_count(&self) -> usize { usize::MAX/2 } // usize::MAX is a dangerous default for overflow
+    fn at_root(&self) -> bool {
+        self.path.len() == 0
+    }
+    fn reset(&mut self) {
+        self.path.clear()
+    }
+    fn path(&self) -> &[u8] {
+        &self.path[..]
+    }
+    fn val_count(&self) -> usize {
+        usize::MAX / 2
+    } // usize::MAX is a dangerous default for overflow
     fn descend_to<K: AsRef<[u8]>>(&mut self, k: K) {
         self.path.extend_from_slice(k.as_ref());
     }
@@ -81,21 +97,35 @@ impl ZipperMoving for FullZipper {
     fn ascend_until_branch(&mut self) -> bool {
         self.path.pop().is_some() // not sure? What's the difference with the previous?
     }
-    fn to_next_sibling_byte(&mut self) -> bool { self.to_sibling(true) }
-    fn to_prev_sibling_byte(&mut self) -> bool { self.to_sibling(false) }
+    fn to_next_sibling_byte(&mut self) -> bool {
+        self.to_sibling(true)
+    }
+    fn to_prev_sibling_byte(&mut self) -> bool {
+        self.to_sibling(false)
+    }
 }
 
 impl FullZipper {
     fn to_sibling(&mut self, next: bool) -> bool {
-        if self.path.is_empty() { return false } // right?
+        if self.path.is_empty() {
+            return false;
+        } // right?
         if next {
             let last = self.path.last_mut().unwrap();
-            if *last != 255 { *last = *last + 1; true }
-            else { false }
+            if *last != 255 {
+                *last = *last + 1;
+                true
+            } else {
+                false
+            }
         } else {
             let first = self.path.first_mut().unwrap();
-            if *first != 0 { *first = *first - 1; true }
-            else { false }
+            if *first != 0 {
+                *first = *first - 1;
+                true
+            } else {
+                false
+            }
         }
     }
 }
@@ -104,28 +134,60 @@ impl FullZipper {
 struct NullZipper {}
 
 impl Zipper for NullZipper {
-    fn path_exists(&self) -> bool { false }
-    fn is_val(&self) -> bool { false }
-    fn child_count(&self) -> usize { 0 }
-    fn child_mask(&self) -> ByteMask { ByteMask::EMPTY }
+    fn path_exists(&self) -> bool {
+        false
+    }
+    fn is_val(&self) -> bool {
+        false
+    }
+    fn child_count(&self) -> usize {
+        0
+    }
+    fn child_mask(&self) -> ByteMask {
+        ByteMask::EMPTY
+    }
 }
 
 impl ZipperMoving for NullZipper {
-    fn at_root(&self) -> bool { true }
+    fn at_root(&self) -> bool {
+        true
+    }
     fn reset(&mut self) {}
-    fn path(&self) -> &[u8] { &[] }
-    fn val_count(&self) -> usize { 0 }
+    fn path(&self) -> &[u8] {
+        &[]
+    }
+    fn val_count(&self) -> usize {
+        0
+    }
     fn descend_to<K: AsRef<[u8]>>(&mut self, _k: K) {}
     fn descend_to_byte(&mut self, _k: u8) {}
-    fn descend_indexed_byte(&mut self, _idx: usize) -> bool { false }
-    fn descend_first_byte(&mut self) -> bool { false }
-    fn descend_until(&mut self) -> bool { false }
-    fn ascend(&mut self, _steps: usize) -> bool { false }
-    fn ascend_byte(&mut self) -> bool { false }
-    fn ascend_until(&mut self) -> bool { false }
-    fn ascend_until_branch(&mut self) -> bool { false }
-    fn to_next_sibling_byte(&mut self) -> bool { false }
-    fn to_prev_sibling_byte(&mut self) -> bool { false }
+    fn descend_indexed_byte(&mut self, _idx: usize) -> bool {
+        false
+    }
+    fn descend_first_byte(&mut self) -> bool {
+        false
+    }
+    fn descend_until(&mut self) -> bool {
+        false
+    }
+    fn ascend(&mut self, _steps: usize) -> bool {
+        false
+    }
+    fn ascend_byte(&mut self) -> bool {
+        false
+    }
+    fn ascend_until(&mut self) -> bool {
+        false
+    }
+    fn ascend_until_branch(&mut self) -> bool {
+        false
+    }
+    fn to_next_sibling_byte(&mut self) -> bool {
+        false
+    }
+    fn to_prev_sibling_byte(&mut self) -> bool {
+        false
+    }
 }
 
 impl<V: TrieValue, A: Allocator> WriteZipperPriv<V, A> for NullZipper {
@@ -140,33 +202,125 @@ impl<V: TrieValue, A: Allocator> WriteZipperPriv<V, A> for NullZipper {
     }
 }
 
-impl <V: TrieValue + 'static, A: Allocator> ZipperWriting<V, A> for NullZipper {
-    type ZipperHead<'z> = ZipperHead<'z, 'static, V> where Self: 'z;
+impl<V: TrieValue + 'static, A: Allocator> ZipperWriting<V, A> for NullZipper {
+    type ZipperHead<'z>
+        = ZipperHead<'z, 'static, V>
+    where
+        Self: 'z;
 
-    fn get_val_mut(&mut self) -> Option<&mut V> { None }
-    fn get_val_or_set_mut(&mut self, default: V) -> &mut V { Box::leak(Box::new(default)) }
-    fn get_val_or_set_mut_with<F>(&mut self, func: F) -> &mut V where F: FnOnce() -> V { Box::leak(Box::new(func())) }
-    fn set_val(&mut self, _val: V) -> Option<V> { None }
-    fn remove_val(&mut self, _prune: bool) -> Option<V> { None }
-    fn zipper_head<'z>(&'z mut self) -> Self::ZipperHead<'z> { todo!() }
+    fn get_val_mut(&mut self) -> Option<&mut V> {
+        None
+    }
+    fn get_val_or_set_mut(&mut self, default: V) -> &mut V {
+        Box::leak(Box::new(default))
+    }
+    fn get_val_or_set_mut_with<F>(&mut self, func: F) -> &mut V
+    where
+        F: FnOnce() -> V,
+    {
+        Box::leak(Box::new(func()))
+    }
+    fn set_val(&mut self, _val: V) -> Option<V> {
+        None
+    }
+    fn remove_val(&mut self, _prune: bool) -> Option<V> {
+        None
+    }
+    fn zipper_head<'z>(&'z mut self) -> Self::ZipperHead<'z> {
+        todo!()
+    }
     fn graft<Z: ZipperInfallibleSubtries<V, A>>(&mut self, _read_zipper: &Z) {}
     fn graft_map(&mut self, _map: PathMap<V, A>) {}
-    fn join_into<Z: ZipperInfallibleSubtries<V, A>>(&mut self, _read_zipper: &Z) -> AlgebraicStatus where V: Lattice { AlgebraicStatus::Element }
-    fn join_map_into(&mut self, _map: PathMap<V, A>) -> AlgebraicStatus where V: Lattice { AlgebraicStatus::Element }
-    fn join_into_take<Z: ZipperInfallibleSubtries<V, A> + ZipperWriting<V, A>>(&mut self, _src_zipper: &mut Z, prune: bool) -> AlgebraicStatus where V: Lattice { AlgebraicStatus::Element }
-    fn join_k_path_into(&mut self, _byte_cnt: usize, _prune: bool) -> bool where V: Lattice { false }
-    fn meet_k_path_into(&mut self, byte_cnt: usize, prune: bool) -> bool where V: Lattice { false }
-    fn insert_prefix<K: AsRef<[u8]>>(&mut self, _prefix: K) -> bool { false }
-    fn remove_prefix(&mut self, _n: usize) -> bool { false }
-    fn meet_into<Z: ZipperInfallibleSubtries<V, A>>(&mut self, _read_zipper: &Z, _prune: bool) -> AlgebraicStatus where V: Lattice { AlgebraicStatus::Element }
-    fn meet_2<'z, ZA: ZipperInfallibleSubtries<V, A>, ZB: ZipperInfallibleSubtries<V, A>>(&mut self, _rz_a: &ZA, _rz_b: &ZB) -> AlgebraicStatus where V: Lattice { AlgebraicStatus::Element }
-    fn subtract_into<Z: ZipperInfallibleSubtries<V, A>>(&mut self, _read_zipper: &Z, _prune: bool) -> AlgebraicStatus where V: DistributiveLattice { AlgebraicStatus::Element }
-    fn restrict<Z: ZipperInfallibleSubtries<V, A>>(&mut self, _read_zipper: &Z) -> AlgebraicStatus { AlgebraicStatus::Element }
-    fn restricting<Z: ZipperInfallibleSubtries<V, A>>(&mut self, _read_zipper: &Z) -> bool { false }
-    fn remove_branches(&mut self, prune: bool) -> bool { false }
-    fn take_map(&mut self, prune: bool) -> Option<PathMap<V, A>> { None }
+    fn join_into<Z: ZipperInfallibleSubtries<V, A>>(&mut self, _read_zipper: &Z) -> AlgebraicStatus
+    where
+        V: Lattice,
+    {
+        AlgebraicStatus::Element
+    }
+    fn join_map_into(&mut self, _map: PathMap<V, A>) -> AlgebraicStatus
+    where
+        V: Lattice,
+    {
+        AlgebraicStatus::Element
+    }
+    fn join_into_take<Z: ZipperInfallibleSubtries<V, A> + ZipperWriting<V, A>>(
+        &mut self,
+        _src_zipper: &mut Z,
+        prune: bool,
+    ) -> AlgebraicStatus
+    where
+        V: Lattice,
+    {
+        AlgebraicStatus::Element
+    }
+    fn join_k_path_into(&mut self, _byte_cnt: usize, _prune: bool) -> bool
+    where
+        V: Lattice,
+    {
+        false
+    }
+    fn meet_k_path_into(&mut self, byte_cnt: usize, prune: bool) -> bool
+    where
+        V: Lattice,
+    {
+        false
+    }
+    fn insert_prefix<K: AsRef<[u8]>>(&mut self, _prefix: K) -> bool {
+        false
+    }
+    fn remove_prefix(&mut self, _n: usize) -> bool {
+        false
+    }
+    fn meet_into<Z: ZipperInfallibleSubtries<V, A>>(
+        &mut self,
+        _read_zipper: &Z,
+        _prune: bool,
+    ) -> AlgebraicStatus
+    where
+        V: Lattice,
+    {
+        AlgebraicStatus::Element
+    }
+    fn meet_2<'z, ZA: ZipperInfallibleSubtries<V, A>, ZB: ZipperInfallibleSubtries<V, A>>(
+        &mut self,
+        _rz_a: &ZA,
+        _rz_b: &ZB,
+    ) -> AlgebraicStatus
+    where
+        V: Lattice,
+    {
+        AlgebraicStatus::Element
+    }
+    fn subtract_into<Z: ZipperInfallibleSubtries<V, A>>(
+        &mut self,
+        _read_zipper: &Z,
+        _prune: bool,
+    ) -> AlgebraicStatus
+    where
+        V: DistributiveLattice,
+    {
+        AlgebraicStatus::Element
+    }
+    fn restrict<Z: ZipperInfallibleSubtries<V, A>>(&mut self, _read_zipper: &Z) -> AlgebraicStatus {
+        AlgebraicStatus::Element
+    }
+    fn restricting<Z: ZipperInfallibleSubtries<V, A>>(&mut self, _read_zipper: &Z) -> bool {
+        false
+    }
+    fn remove_branches(&mut self, prune: bool) -> bool {
+        false
+    }
+    fn take_map(&mut self, prune: bool) -> Option<PathMap<V, A>> {
+        None
+    }
     fn remove_unmasked_branches(&mut self, _mask: ByteMask, prune: bool) {}
-    fn create_path(&mut self) -> bool { false }
-    fn prune_path(&mut self) -> usize { 0 }
-    fn prune_ascend(&mut self) -> usize { 0 }
+    fn create_path(&mut self) -> bool {
+        false
+    }
+    fn prune_path(&mut self) -> usize {
+        0
+    }
+    fn prune_ascend(&mut self) -> usize {
+        0
+    }
 }
