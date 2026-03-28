@@ -3473,7 +3473,10 @@ mod tests {
         let suffix = &full_key[prefix.len()..];
 
         let mut new_node = LineListNode::<usize, GlobalAlloc>::new_in(global_alloc());
-        assert_eq!(new_node.node_set_val(&full_key, 24).map_err(|_| 0), Ok((None, false)));
+        assert_eq!(
+            new_node.node_set_val(&full_key, 24).map_err(|_| 0),
+            Ok((None, false))
+        );
 
         let detached = new_node.take_node_at_key(&prefix, false).unwrap();
         assert_eq!(detached.as_tagged().node_get_val(suffix), Some(&24));
@@ -3485,7 +3488,10 @@ mod tests {
             "slot_1 should become available after shortening slot_0 below KEY_BYTES_CNT"
         );
 
-        assert_eq!(new_node.node_set_val(b"z", 42).map_err(|_| 0), Ok((None, false)));
+        assert_eq!(
+            new_node.node_set_val(b"z", 42).map_err(|_| 0),
+            Ok((None, false))
+        );
         assert_eq!(new_node.node_get_val(b"z"), Some(&42));
     }
 
@@ -3497,14 +3503,26 @@ mod tests {
         let expected_key_len = KEY_BYTES_CNT - drop_bytes;
 
         let mut new_node = LineListNode::<usize, GlobalAlloc>::new_in(global_alloc());
-        assert_eq!(new_node.node_set_val(&full_key, 24).map_err(|_| 0), Ok((None, false)));
+        assert_eq!(
+            new_node.node_set_val(&full_key, 24).map_err(|_| 0),
+            Ok((None, false))
+        );
 
-        let mut shortened = new_node.drop_head_dyn(drop_bytes).unwrap().as_tagged().as_list().unwrap().clone();
+        let mut shortened = new_node
+            .drop_head_dyn(drop_bytes)
+            .unwrap()
+            .as_tagged()
+            .as_list()
+            .unwrap()
+            .clone();
         assert_eq!(shortened.key_len_0(), expected_key_len);
         assert!(!shortened.is_used::<1>());
         assert!(shortened.is_available_1());
 
-        assert_eq!(shortened.node_set_val(b"z", 42).map_err(|_| 0), Ok((None, false)));
+        assert_eq!(
+            shortened.node_set_val(b"z", 42).map_err(|_| 0),
+            Ok((None, false))
+        );
         assert_eq!(shortened.node_get_val(b"z"), Some(&42));
     }
 
