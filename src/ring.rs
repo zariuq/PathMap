@@ -620,13 +620,16 @@ pub trait DistributiveLatticeRef {
 // Private traits
 // =-**-==-**-==-**-==-**-==-**-==-**-==-**-==-**-==-**-==-**-==-**-==-**-==-**-==-**-==-**-==-**-==-**-=
 
-/// Used to implement restrict operation.  TODO, come up with a better math-explanation about how this
-/// is a quantale
+/// Used to implement prefix-selector restriction.
 ///
-/// Currently this trait isn't exposed because it's unclear what we degrees of felxibility really want
-/// from restrict, and what performance we are willing to trade to get them
+/// Extensionally, a path in `self` survives when some valued prefix present in `other`
+/// is a prefix of that path. `other` is therefore best viewed as a selector over valued
+/// prefixes, even when the implementation reuses the same carrier type internally.
+///
+/// This trait remains internal because the public selector/policy packaging is still
+/// being settled, not because the valued-prefix semantics are still up in the air.
 pub(crate) trait Quantale {
-    /// TODO: Document this (currently internal-only)
+    /// Restrict `self` by the valued-prefix selector carried by `other`.
     fn prestrict(&self, other: &Self) -> AlgebraicResult<Self> where Self: Sized;
 }
 

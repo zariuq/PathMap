@@ -77,6 +77,8 @@ pub trait ZipperWriting<V: Clone + Send + Sync, A: Allocator = GlobalAlloc>: Wri
     /// Replaces the trie below the zipper's focus with the subtrie downstream from the focus of `read_zipper`
     ///
     /// If there is a value at the zipper's focus, it will not be affected.
+    /// The precise root-value boundary follows the same `graft_root_vals` policy as the other
+    /// subtrie import/export operations in this trait.
     /// GOAT: This method's behavior is affected by the `graft_root_vals` feature
     ///
     /// NOTE: If the `read_zipper` is not on an existing path (according to [Zipper::path_exists]) then the
@@ -86,6 +88,8 @@ pub trait ZipperWriting<V: Clone + Send + Sync, A: Allocator = GlobalAlloc>: Wri
     /// Replaces the trie below the zipper's focus with the contents of a [PathMap], consuming the map
     ///
     /// If there is a value at the zipper's focus, it will not be affected.
+    /// The precise root-value boundary follows the same `graft_root_vals` policy as the other
+    /// subtrie import/export operations in this trait.
     /// GOAT: This method's behavior is affected by the `graft_root_vals` feature
     ///
     /// NOTE: If the `map` is empty then the effect will be the same as [remove_branches](ZipperWriting::remove_branches)
@@ -116,12 +120,14 @@ pub trait ZipperWriting<V: Clone + Send + Sync, A: Allocator = GlobalAlloc>: Wri
     /// Joins (union of) the subtrie below the focus of `read_zipper` into the subtrie downstream from the
     /// focus of `self`
     ///
-    /// GOAT: Should the ordinary zipper alg ops also be affected by `graft_root_vals` behavior?
-    /// In other words, should we join, meet, subtract, etc. the values at the zipper focus as well??
-    /// It actually makes sense that the answer should be yes.  If this is the decision, the `join_map_into`
-    /// method has an implementation that could likely be factord out and shared among all the ops.
-    ///
     /// If the `self` zipper is at a path that does not exist, this method behaves like [graft](ZipperWriting::graft).
+    /// Current behavior only joins downstream subtries; focus-value participation remains coupled to
+    /// the broader `graft_root_vals` design boundary rather than this method alone.
+    //
+    // GOAT: Should the ordinary zipper alg ops also be affected by `graft_root_vals` behavior?
+    // In other words, should we join, meet, subtract, etc. the values at the zipper focus as well??
+    // It actually makes sense that the answer should be yes.  If this is the decision, the `join_map_into`
+    // method has an implementation that could likely be factord out and shared among all the ops.
     fn join_into<Z: ZipperInfallibleSubtries<V, A>>(&mut self, read_zipper: &Z) -> AlgebraicStatus where V: Lattice;
 
     /// Depracated alias for [ZipperWriting::join_into].  Likely to be removed in the future to make way
@@ -134,13 +140,16 @@ pub trait ZipperWriting<V: Clone + Send + Sync, A: Allocator = GlobalAlloc>: Wri
     /// Joins (union of) the contents of a [PathMap] into the trie below the zipper's focus,
     /// consuming the map
     ///
+    /// The map's root value is not joined into the zipper focus today.  That boundary is intentionally
+    /// aligned with the current `graft_root_vals` policy and may be revisited together with
+    /// [ZipperInfallibleSubtries::make_map], rather than by changing this method in isolation.
+    ///
     /// GOAT: This method's behavior is affected by the `graft_root_vals` feature
     /// GOAT QUESTION!!!!! Should this method join the map's root value into the value at the zipper's
     /// focus?  The argument for `yes` is that a root value is part of a map.  The argument for `no` is
     /// an analogy to `graft` and `graft_map` that currently don't bother the values.  Personally, I
     /// believe `yes` is more conceptually correct, and that the behavior of `graft` and `graft_map`
-    /// should probably be revisited.  **HOWEVER** the currently implemented behavior is **NO**!
-    /// This is related to a question in [ZipperInfallibleSubtries::make_map]
+    /// should also be changed.
     fn join_map_into(&mut self, map: PathMap<V, A>) -> AlgebraicStatus where V: Lattice;
 
     /// Depracated alias for [ZipperWriting::join_map_into]
@@ -185,7 +194,7 @@ pub trait ZipperWriting<V: Clone + Send + Sync, A: Allocator = GlobalAlloc>: Wri
     ///
     /// NOTE: This is the inverse of [Self::drop_head], although it cannot perfectly undo `drop_head` because
     /// `drop_head` loses information about the prior nested structure.  However, `drop_head` will undo this
-    /// operation.
+    /// operation.  Preserving the focus value is part of that inverse-style contract.
     fn insert_prefix<K: AsRef<[u8]>>(&mut self, prefix: K) -> bool;
 
     /// Deleted the `n` bytes from the path above the zipper's focus, including any subtries that descend
@@ -206,7 +215,9 @@ pub trait ZipperWriting<V: Clone + Send + Sync, A: Allocator = GlobalAlloc>: Wri
         self.meet_into(read_zipper, true)
     }
 
-    /// Experiment.  GOAT, document this
+    /// Experimental multi-input meet helper that meets both source zippers into the destination
+    /// focus in one pass.
+    // GOAT, document this
     fn meet_2<'z, ZA: ZipperInfallibleSubtries<V, A>, ZB: ZipperInfallibleSubtries<V, A>>(&mut self, rz_a: &ZA, rz_b: &ZB) -> AlgebraicStatus where V: Lattice;
 
     /// Subtracts the subtrie downstream of the focus of `read_zipper` from the subtrie below the `self` zipper's
@@ -219,17 +230,21 @@ pub trait ZipperWriting<V: Clone + Send + Sync, A: Allocator = GlobalAlloc>: Wri
         self.subtract_into(read_zipper, true)
     }
 
-    /// Restricts paths in the subtrie downstream of the `self` focus to paths prefixed by a path to a value in
-    /// `read_zipper`
+    /// Restricts paths in the subtrie downstream of the `self` focus to paths admitted by the
+    /// valued-prefix selector carried by `read_zipper`.
     ///
-    /// NOTE: In the future this method is likely to be replaced by a "restrict" policy which may
-    /// be passed as an argument to [ZipperWriting::meet_into]
+    /// Structural or dangling paths in `read_zipper` do not admit descendants on their own; only
+    /// paths that actually carry a value participate in the selector semantics.
+    ///
+    /// NOTE: the likely future change here is selector-oriented public packaging, not a change in
+    /// the underlying valued-prefix behavior.
     fn restrict<Z: ZipperInfallibleSubtries<V, A>>(&mut self, read_zipper: &Z) -> AlgebraicStatus;
 
-    /// Populates the "stem" paths in `self` with the corresponding subtries in `read_zipper`
+    /// Populates the existing "stem" paths in `self` with the corresponding downstream subtries
+    /// from `read_zipper`.
     ///
-    /// NOTE: Any stem path without a corresponding path in `read_zipper` will be removed from `self`.
-    /// Returns false if the focus was at a non-existent path in the trie.
+    /// Any stem path without a corresponding path in `read_zipper` is removed from `self`.
+    /// Returns `false` if the focus was already on a non-existent path in the trie.
     ///
     /// GOAT, I feel like `restricting` might not be a very evocative name here.  The way I think of this
     /// operation is as a bunch of "stems" in the WriteZipper, that get their downstream contents populated
@@ -242,8 +257,10 @@ pub trait ZipperWriting<V: Clone + Send + Sync, A: Allocator = GlobalAlloc>: Wri
     ///
     /// Pass `true` to the `prune` argument to automatically remove any dangling path created by this operation.
     ///
+    /// A value at the zipper's focus is preserved in the zipper and is not included in the returned
+    /// map.  That boundary follows the same current `graft_root_vals`/snapshot policy discussed in
+    /// [ZipperInfallibleSubtries::make_map].
     /// GOAT: This method's behavior is affected by the `graft_root_vals` feature
-    /// A value at the zipper's focus will not be affected, and will not be included in the resulting map.
     /// GOAT: See discussion in [ZipperInfallibleSubtries::make_map] about whether this behavior should be changed
     fn take_map(&mut self, prune: bool) -> Option<PathMap<V, A>>;
 

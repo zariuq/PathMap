@@ -91,6 +91,9 @@ pub trait ZipperSubtries<V: Clone + Send + Sync, A: Allocator = GlobalAlloc>: Zi
     /// Returns a new [PathMap] containing everything below the zipper's focus or `None` if the zipper doesn't
     /// suppot creating a new `PathMap`.
     ///
+    /// This is the structural subtrie export. It does not promise that a value at the current
+    /// focus will be reintroduced at the empty path of the returned map.
+    ///
     /// GOAT: This method's behavior is affected by the `graft_root_vals` feature
     /// This method does not clone the value at the focus as the map's root.
     /// GOAT QUESTION: Should this method include the focus value as the map's root value?  That
@@ -106,6 +109,23 @@ pub trait ZipperSubtries<V: Clone + Send + Sync, A: Allocator = GlobalAlloc>: Zi
     /// Perhaps the biggest argument against the change is that it effectively doubles the cost of
     /// graft.  This is related to a similar question on [ZipperWriting::join_map_into]
     fn try_make_map(&self) -> Option<PathMap<V, A>>;
+
+    /// Returns a concrete snapshot rooted at the current focus.
+    ///
+    /// Compared to [`try_make_map`](Self::try_make_map), this helper makes the "focus snapshot"
+    /// meaning explicit by also cloning any value at the current focus into the empty path `[]`
+    /// of the returned map.
+    fn try_make_snapshot_map(&self) -> Option<PathMap<V, A>>
+    where
+        V: Unpin,
+    {
+        self.try_make_map().map(|mut map| {
+            if let Some(val) = self.val() {
+                map.set_val_at([], val.clone());
+            }
+            map
+        })
+    }
 
     /// Attempts to return a [TrieRef] from the current focus
     fn trie_ref(&self) -> Option<TrieRef<'_, V, A>>;
@@ -518,8 +538,25 @@ pub trait ZipperReadOnlyConditionalIteration<'a, V>: ZipperReadOnlyConditionalVa
 
 /// Similar to [ZipperSubtries], but with the stronger guarantee that subtrie access will be constant-time and won't fail
 pub trait ZipperInfallibleSubtries<V: Clone + Send + Sync, A: Allocator = GlobalAlloc>: ZipperValues<V> + zipper_priv::ZipperPriv<V=V, A=A> {
-    /// Returns a new [PathMap] containing everything below the zipper's focus
+    /// Returns a new [PathMap] containing everything below the zipper's focus.
+    ///
+    /// This is the structural subtrie export, not necessarily a rooted focus snapshot.
     fn make_map(&self) -> PathMap<V, A>;
+
+    /// Returns a rooted focus snapshot.
+    ///
+    /// Compared to [`make_map`](Self::make_map), this helper also clones any value at the current
+    /// focus into the empty path `[]` of the returned map.
+    fn make_snapshot_map(&self) -> PathMap<V, A>
+    where
+        V: Unpin,
+    {
+        let mut map = self.make_map();
+        if let Some(val) = self.val() {
+            map.set_val_at([], val.clone());
+        }
+        map
+    }
 
     /// Return a [TrieRef] from the current focus
     fn get_trie_ref(&self) -> TrieRef<'_, V, A>;
@@ -4750,6 +4787,34 @@ mod tests {
         assert_eq!(zipper.descend_until(), true);
         assert_eq!(zipper.path(), b"arrow");
         assert_eq!(zipper.val_count(), 1);
+    }
+
+    #[test]
+    fn read_zipper_snapshot_map_includes_focus_value_at_root() {
+        let mut map = PathMap::<()>::new();
+        map.set_val_at(b"a", ());
+        map.set_val_at(b"ab", ());
+        map.create_path(b"ac");
+
+        let rz = map.read_zipper_at_path(b"a");
+        let snapshot = rz.try_make_snapshot_map().unwrap();
+
+        assert!(snapshot.get_val_at([]).is_some());
+        assert!(snapshot.get_val_at(b"b").is_some());
+        assert!(snapshot.path_exists_at(b"c"));
+    }
+
+    #[test]
+    fn read_zipper_snapshot_map_does_not_fabricate_focus_value() {
+        let mut map = PathMap::<()>::new();
+        map.create_path(b"a");
+        map.set_val_at(b"ab", ());
+
+        let rz = map.read_zipper_at_path(b"a");
+        let snapshot = rz.try_make_snapshot_map().unwrap();
+
+        assert!(snapshot.get_val_at([]).is_none());
+        assert!(snapshot.get_val_at(b"b").is_some());
     }
 
     #[test]

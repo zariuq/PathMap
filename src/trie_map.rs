@@ -8,6 +8,58 @@ use crate::ring::{AlgebraicResult, AlgebraicStatus, COUNTER_IDENT, SELF_IDENT, L
 
 use crate::gxhash;
 
+/// A thin explicit view of a `PathMap` in its prefix-selector role.
+///
+/// Selector semantics only pay attention to valued prefixes. Structural or dangling paths in the
+/// underlying trie do not admit descendants on their own.
+#[derive(Clone, Copy)]
+pub struct PrefixSelector<'a, V: Clone + Send + Sync, A: Allocator = GlobalAlloc> {
+    map: &'a PathMap<V, A>,
+}
+
+impl<'a, V: Clone + Send + Sync + Unpin, A: Allocator> PrefixSelector<'a, V, A> {
+    #[inline]
+    pub fn as_map(&self) -> &'a PathMap<V, A> {
+        self.map
+    }
+
+    /// Returns `true` when some valued prefix in the selector admits `path`.
+    pub fn admits_path<K: AsRef<[u8]>>(&self, path: K) -> bool {
+        let path = path.as_ref();
+        (0..=path.len()).any(|len| self.map.get_val_at(&path[..len]).is_some())
+    }
+
+    /// Returns `true` when the selector contains no redundant valued path that is already admitted
+    /// by a shorter valued prefix.
+    pub fn is_normalized(&self) -> bool {
+        let mut rz = self.map.read_zipper();
+        while rz.to_next_val() {
+            if self.admits_proper_prefix(rz.path()) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Returns a selector-normalized `PathMap`, dropping valued paths that are already admitted by a
+    /// shorter valued prefix.
+    pub fn normalized(&self) -> PathMap<V, A> {
+        let mut normalized = PathMap::new_in(self.map.alloc.clone());
+        let mut rz = self.map.read_zipper();
+        while rz.to_next_val() {
+            let path = rz.path().to_vec();
+            if !self.admits_proper_prefix(&path) {
+                normalized.set_val_at(path, rz.val().unwrap().clone());
+            }
+        }
+        normalized
+    }
+
+    fn admits_proper_prefix(&self, path: &[u8]) -> bool {
+        (0..path.len()).any(|len| self.map.get_val_at(&path[..len]).is_some())
+    }
+}
+
 /// A map type that uses a trie based on byte slices (`&[u8]`) known as "paths"
 ///
 /// This type is implemented using some of the approaches explained in the
@@ -123,6 +175,24 @@ impl<V: Clone + Send + Sync + Unpin> PathMap<V, GlobalAlloc> {
 }
 
 impl<V: Clone + Send + Sync + Unpin, A: Allocator> PathMap<V, A> {
+    /// Views this map in the explicit prefix-selector role used by `restrict`.
+    #[inline]
+    pub fn as_prefix_selector(&self) -> PrefixSelector<'_, V, A> {
+        PrefixSelector { map: self }
+    }
+
+    /// Convenience wrapper around `self.as_prefix_selector().normalized()`.
+    #[inline]
+    pub fn normalized_prefix_selector(&self) -> PathMap<V, A> {
+        self.as_prefix_selector().normalized()
+    }
+
+    /// Restrict this map by an explicit prefix selector view.
+    #[inline]
+    pub fn restrict_by_selector(&self, selector: PrefixSelector<'_, V, A>) -> Self {
+        self.restrict(selector.as_map())
+    }
+
     #[inline]
     pub(crate) fn root(&self) -> Option<&TrieNodeODRc<V, A>> {
         unsafe{ &*self.root.get() }.as_ref()
@@ -529,8 +599,12 @@ impl<V: Clone + Send + Sync + Unpin, A: Allocator> PathMap<V, A> {
         result_into_map(self.pmeet(other), self, other, self.alloc.clone())
     }
 
-    /// Returns a new `PathMap` where the paths in `self` are restricted by the paths leading to 
-    /// values in `other`
+    /// Returns a new `PathMap` where the valued paths in `self` are restricted by the
+    /// valued-prefix selector carried by `other`.
+    ///
+    /// Structural or dangling paths in `other` do not admit descendants on their own. Ancestor
+    /// structure needed to connect surviving descendants may remain in the returned trie even when
+    /// those ancestors are not themselves values.
     ///
     /// NOTE: if `other` has a root value, this function returns a clone of `self` because other's root
     /// value validates all paths.  If `other` does not have a root value, the returned map won't have

@@ -324,11 +324,13 @@ crate::impl_name_only_debug!(
 #[cfg(test)]
 mod tests {
     use crate::alloc::GlobalAlloc;
-use super::{OverlayZipper};
+    use super::OverlayZipper;
     use crate::{
         PathMap,
         zipper::{
             ReadZipperUntracked,
+            Zipper,
+            ZipperMoving,
             zipper_iteration_tests,
             zipper_moving_tests,
             // ZipperIteration,
@@ -388,4 +390,69 @@ use super::{OverlayZipper};
             )
         }
     );
+
+    #[test]
+    fn overlay_zipper_child_count_follows_virtual_overlay_at_focus() {
+        let mut base = PathMap::new();
+        base.set_val_at([1u8, 7u8], ());
+        base.set_val_at([2u8, 8u8], ());
+
+        let mut overlay = PathMap::new();
+        overlay.set_val_at([1u8, 9u8], ());
+        overlay.set_val_at([3u8, 5u8], ());
+
+        let mut oz = OverlayZipper::new(base.read_zipper(), overlay.read_zipper());
+        assert_eq!(oz.child_count(), 3);
+
+        oz.descend_to([1u8]);
+        assert_eq!(oz.path(), &[1u8]);
+        assert_eq!(oz.child_count(), 2);
+    }
+
+    #[test]
+    fn overlay_zipper_descend_until_stays_put_at_branch() {
+        let mut base = PathMap::new();
+        base.set_val_at([1u8, 2u8], ());
+
+        let mut overlay = PathMap::new();
+        overlay.set_val_at([1u8, 3u8], ());
+
+        let mut oz = OverlayZipper::new(base.read_zipper(), overlay.read_zipper());
+        oz.descend_to([1u8]);
+
+        assert_eq!(oz.child_count(), 2);
+        assert!(!oz.is_val());
+        assert!(!oz.descend_until());
+        assert_eq!(oz.path(), &[1u8]);
+        assert_eq!(oz.child_count(), 2);
+    }
+
+    #[test]
+    fn overlay_zipper_descend_until_stops_at_first_internal_prefix_value() {
+        let base = PathMap::<()>::new();
+
+        let mut overlay = PathMap::new();
+        overlay.set_val_at([1u8], ());
+        overlay.set_val_at([1u8, 2u8], ());
+
+        let mut oz = OverlayZipper::new(base.read_zipper(), overlay.read_zipper());
+        assert!(oz.descend_until());
+        assert_eq!(oz.path(), &[1u8]);
+        assert!(oz.is_val());
+    }
+
+    #[test]
+    fn overlay_zipper_descend_until_stops_at_first_non_unary_branch() {
+        let base = PathMap::<()>::new();
+
+        let mut overlay = PathMap::new();
+        overlay.set_val_at([1u8, 2u8], ());
+        overlay.set_val_at([1u8, 3u8], ());
+
+        let mut oz = OverlayZipper::new(base.read_zipper(), overlay.read_zipper());
+        assert!(oz.descend_until());
+        assert_eq!(oz.path(), &[1u8]);
+        assert!(!oz.is_val());
+        assert_eq!(oz.child_count(), 2);
+    }
 }
