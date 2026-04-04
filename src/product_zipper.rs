@@ -1567,6 +1567,81 @@ mod tests {
     }
 
     #[test]
+    fn product_zipper_boundary_observables_follow_stitched_focus() {
+        let primary = PathMap::from_iter([(b"a".as_slice(), 1u64)]);
+        let secondary = PathMap::from_iter([(b"x".as_slice(), 2u64), (b"y".as_slice(), 3u64)]);
+        $convert!(*primary);
+        $convert!(*secondary);
+
+        let mut pz = $ProductZipper::new(primary.$read_zipper_u64(), [secondary.$read_zipper_u64()]);
+        pz.descend_to_byte(b'a');
+
+        assert_eq!(pz.path(), b"a");
+        assert_eq!(pz.path_exists(), true);
+        assert_eq!(pz.is_val(), true);
+        assert_eq!(pz.child_count(), 2);
+        assert_eq!(pz.child_mask(), ByteMask::from_iter([b'x', b'y']));
+        assert_eq!(pz.focus_factor(), 0);
+        assert_eq!(pz.path_indices(), &[1]);
+    }
+
+    #[test]
+    fn product_zipper_descend_until_stays_put_at_boundary_branch() {
+        let primary = PathMap::from_iter([(b"a".as_slice(), 1u64)]);
+        let secondary = PathMap::from_iter([(b"x".as_slice(), 2u64), (b"y".as_slice(), 3u64)]);
+        $convert!(*primary);
+        $convert!(*secondary);
+
+        let mut pz = $ProductZipper::new(primary.$read_zipper_u64(), [secondary.$read_zipper_u64()]);
+        pz.descend_to_byte(b'a');
+
+        assert_eq!(pz.child_count(), 2);
+        assert_eq!(pz.descend_until(), false);
+        assert_eq!(pz.path(), b"a");
+        assert_eq!(pz.path_exists(), true);
+        assert_eq!(pz.is_val(), true);
+        assert_eq!(pz.child_count(), 2);
+    }
+
+    #[test]
+    fn product_zipper_descend_until_stops_at_first_internal_prefix_value_after_boundary() {
+        let primary = PathMap::from_iter([(b"a".as_slice(), 1u64)]);
+        let secondary = PathMap::from_iter([(b"x".as_slice(), 2u64), (b"xy".as_slice(), 3u64)]);
+        $convert!(*primary);
+        $convert!(*secondary);
+
+        let mut pz = $ProductZipper::new(primary.$read_zipper_u64(), [secondary.$read_zipper_u64()]);
+        pz.descend_to_byte(b'a');
+
+        assert_eq!(pz.child_count(), 1);
+        assert_eq!(pz.descend_until(), true);
+        assert_eq!(pz.path(), b"ax");
+        assert_eq!(pz.path_exists(), true);
+        assert_eq!(pz.is_val(), true);
+        assert_eq!(pz.child_count(), 1);
+        assert_eq!(pz.child_mask(), ByteMask::from_iter([b'y']));
+    }
+
+    #[test]
+    fn product_zipper_descend_until_stops_at_first_non_unary_branch_after_boundary() {
+        let primary = PathMap::from_iter([(b"a".as_slice(), 1u64)]);
+        let secondary = PathMap::from_iter([(b"xy".as_slice(), 2u64), (b"xz".as_slice(), 3u64)]);
+        $convert!(*primary);
+        $convert!(*secondary);
+
+        let mut pz = $ProductZipper::new(primary.$read_zipper_u64(), [secondary.$read_zipper_u64()]);
+        pz.descend_to_byte(b'a');
+
+        assert_eq!(pz.child_count(), 1);
+        assert_eq!(pz.descend_until(), true);
+        assert_eq!(pz.path(), b"ax");
+        assert_eq!(pz.path_exists(), true);
+        assert_eq!(pz.is_val(), false);
+        assert_eq!(pz.child_count(), 2);
+        assert_eq!(pz.child_mask(), ByteMask::from_iter([b'y', b'z']));
+    }
+
+    #[test]
     fn product_zipper_inspection_test() {
         let lpaths = ["abcdefghijklmnopqrstuvwxyz".as_bytes(), "arr".as_bytes(), "arrow".as_bytes(), "x".as_bytes()];
         let rpaths = ["ABCDEFGHIJKLMNOPQRSTUVWXYZ".as_bytes(), "a".as_bytes(), "bo".as_bytes(), "bow".as_bytes(), "bat".as_bytes(), "bit".as_bytes()];

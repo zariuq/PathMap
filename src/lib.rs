@@ -72,7 +72,7 @@ pub mod ring;
 
 /// A collection indexed by paths of bytes, supporting [algebraic](crate::ring) operations
 mod trie_map;
-pub use trie_map::PathMap;
+pub use trie_map::{PathMap, PrefixSelector};
 
 /// Cursors that can move over a trie, to inspect and modify contained elements or entire branches
 #[macro_use]
@@ -163,6 +163,8 @@ pub(crate) use impl_name_only_debug;
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use rand::{Rng, SeedableRng, rngs::StdRng};
     use crate::ring::*;
     use crate::PathMap;
@@ -179,6 +181,63 @@ mod tests {
         unsafe { core::ptr::copy_nonoverlapping(k.as_ptr(), buf.as_mut_ptr(), k.len()); }
         let shift = 64usize.saturating_sub(k.len()*8);
         u64::from_le_bytes(buf) & (!0u64 >> shift)
+    }
+
+    fn path_set(paths: &[&[u8]]) -> BTreeSet<Vec<u8>> {
+        paths.iter().map(|path| path.to_vec()).collect()
+    }
+
+    fn valued_map(paths: &BTreeSet<Vec<u8>>) -> PathMap<()> {
+        let mut map = PathMap::new();
+        for path in paths {
+            map.set_val_at(path, ());
+        }
+        map
+    }
+
+    fn selector_map(paths: &BTreeSet<Vec<u8>>) -> PathMap<()> {
+        valued_map(paths)
+    }
+
+    fn reference_restrict(lhs: &BTreeSet<Vec<u8>>, selector: &BTreeSet<Vec<u8>>) -> BTreeSet<Vec<u8>> {
+        lhs.iter()
+            .filter(|path| selector.iter().any(|prefix| path.starts_with(prefix)))
+            .cloned()
+            .collect()
+    }
+
+    fn reference_meet(lhs: &BTreeSet<Vec<u8>>, rhs: &BTreeSet<Vec<u8>>) -> BTreeSet<Vec<u8>> {
+        lhs.intersection(rhs).cloned().collect()
+    }
+
+    fn reference_subtract(lhs: &BTreeSet<Vec<u8>>, rhs: &BTreeSet<Vec<u8>>) -> BTreeSet<Vec<u8>> {
+        lhs.difference(rhs).cloned().collect()
+    }
+
+    fn actual_value_support(map: &PathMap<()>) -> BTreeSet<Vec<u8>> {
+        map.clone().into_iter().map(|(path, _)| path).collect()
+    }
+
+    fn assert_value_support_matches(
+        restricted: &PathMap<()>,
+        expected: &BTreeSet<Vec<u8>>,
+        universe: &BTreeSet<Vec<u8>>,
+    ) {
+        let actual = actual_value_support(restricted);
+        assert_eq!(
+            actual,
+            *expected,
+            "exact valued support mismatch",
+        );
+        assert_eq!(restricted.val_count(), expected.len());
+        for path in universe {
+            assert_eq!(
+                restricted.get_val_at(path).is_some(),
+                expected.contains(path),
+                "value-support mismatch at path {:?}",
+                path,
+            );
+        }
     }
 
     #[test]
@@ -476,6 +535,201 @@ mod tests {
         assert_eq!(restricted.get_val_at("acting"), Some(&1));
         assert_eq!(restricted.get_val_at("activities"), Some(&4));
         assert_eq!(restricted.get_val_at("adapter"), Some(&7));
+    }
+
+    #[test]
+    fn btm_test_restrict_oracle_empty_selector_annihilates() {
+        let lhs = path_set(&[&b"abc"[..], &b"abz"[..], &b"xy"[..]]);
+        let selector = BTreeSet::new();
+        let restricted = valued_map(&lhs).restrict(&selector_map(&selector));
+        let expected = reference_restrict(&lhs, &selector);
+        assert_value_support_matches(&restricted, &expected, &lhs);
+        assert_eq!(restricted.val_count(), 0);
+    }
+
+    #[test]
+    fn btm_test_restrict_oracle_root_selector_is_identity() {
+        let lhs = path_set(&[&b"abc"[..], &b"abz"[..], &b"xy"[..]]);
+        let selector = BTreeSet::from([Vec::new()]);
+        let restricted = valued_map(&lhs).restrict(&selector_map(&selector));
+        let expected = reference_restrict(&lhs, &selector);
+        assert_eq!(expected, lhs);
+        assert_value_support_matches(&restricted, &expected, &lhs);
+    }
+
+    #[test]
+    fn btm_test_restrict_oracle_internal_prefix_value_admits_descendants() {
+        let lhs = path_set(&[
+            &[1u8, 2, 3, 9][..],
+            &[1u8, 2, 4][..],
+            &[1u8, 7][..],
+            &[9u8, 9][..],
+        ]);
+        let selector = BTreeSet::from([vec![1u8, 2]]);
+        let restricted = valued_map(&lhs).restrict(&selector_map(&selector));
+        let expected = reference_restrict(&lhs, &selector);
+        assert_value_support_matches(&restricted, &expected, &lhs);
+        assert_eq!(restricted.get_val_at([1u8, 2, 3, 9]), Some(&()));
+        assert_eq!(restricted.get_val_at([1u8, 2, 4]), Some(&()));
+        assert_eq!(restricted.get_val_at([1u8, 7]), None);
+        assert_eq!(restricted.get_val_at([9u8, 9]), None);
+    }
+
+    #[test]
+    fn btm_test_restrict_oracle_sequential_not_plain_intersection() {
+        let lhs = path_set(&[&[1u8, 2, 3][..]]);
+        let left = BTreeSet::from([vec![1u8]]);
+        let right = BTreeSet::from([vec![1u8, 2]]);
+
+        let lhs_map = valued_map(&lhs);
+        let left_map = selector_map(&left);
+        let right_map = selector_map(&right);
+
+        let sequential = lhs_map.restrict(&left_map).restrict(&right_map);
+        assert_eq!(sequential.get_val_at([1u8, 2, 3]), Some(&()));
+
+        let plain_intersection = BTreeSet::<Vec<u8>>::new();
+        let expected_sequential = reference_restrict(&reference_restrict(&lhs, &left), &right);
+        let expected_intersection = reference_restrict(&lhs, &plain_intersection);
+
+        assert_eq!(expected_sequential, lhs);
+        assert!(expected_intersection.is_empty());
+        assert_value_support_matches(&sequential, &expected_sequential, &lhs);
+    }
+
+    #[test]
+    fn btm_test_restrict_oracle_selector_normalization_invariant() {
+        let lhs = path_set(&[
+            &[1u8, 0][..],
+            &[1u8, 2][..],
+            &[1u8, 2, 3][..],
+            &[2u8, 9][..],
+        ]);
+        let normalized = BTreeSet::from([vec![1u8]]);
+        let redundant = BTreeSet::from([vec![1u8], vec![1u8, 2]]);
+
+        let lhs_map = valued_map(&lhs);
+        let normalized_result = lhs_map.restrict(&selector_map(&normalized));
+        let redundant_result = lhs_map.restrict(&selector_map(&redundant));
+        let expected = reference_restrict(&lhs, &normalized);
+
+        assert_eq!(expected, reference_restrict(&lhs, &redundant));
+        assert_value_support_matches(&normalized_result, &expected, &lhs);
+        assert_value_support_matches(&redundant_result, &expected, &lhs);
+    }
+
+    #[test]
+    fn btm_test_restrict_oracle_dangling_paths_do_not_select() {
+        let lhs = path_set(&[&[7u8, 1, 0][..], &[7u8, 2][..]]);
+        let lhs_map = valued_map(&lhs);
+
+        let mut dangling_selector = PathMap::new();
+        dangling_selector.create_path([7u8]);
+
+        let empty_selector = PathMap::<()>::new();
+        let restricted = lhs_map.restrict(&dangling_selector);
+        let empty_restricted = lhs_map.restrict(&empty_selector);
+
+        assert_value_support_matches(&restricted, &BTreeSet::new(), &lhs);
+        assert_value_support_matches(&empty_restricted, &BTreeSet::new(), &lhs);
+    }
+
+    #[test]
+    fn btm_test_restrict_oracle_dense_fixture() {
+        let lhs = path_set(&[
+            &[0u8][..], &[1u8][..], &[2u8][..], &[3u8][..],
+            &[0u8, 1][..], &[1u8, 1][..], &[2u8, 1][..], &[3u8, 1][..],
+            &[0u8, 2][..], &[1u8, 2][..], &[2u8, 2][..], &[3u8, 2][..],
+            &[0u8, 3][..], &[1u8, 3][..], &[2u8, 3][..], &[3u8, 3][..],
+            &[0u8, 0, 1][..], &[1u8, 0, 1][..], &[2u8, 0, 1][..], &[3u8, 0, 1][..],
+        ]);
+        let selector = BTreeSet::from([vec![1u8], vec![3u8]]);
+        let restricted = valued_map(&lhs).restrict(&selector_map(&selector));
+        let expected = reference_restrict(&lhs, &selector);
+        assert_value_support_matches(&restricted, &expected, &lhs);
+    }
+
+    #[test]
+    fn btm_test_meet_oracle_basic() {
+        let lhs = path_set(&[&b"abc"[..], &b"abz"[..], &b"xy"[..]]);
+        let rhs = path_set(&[&b"abz"[..], &b"xy"[..], &b"zz"[..]]);
+        let expected = reference_meet(&lhs, &rhs);
+        let universe: BTreeSet<Vec<u8>> = lhs.union(&rhs).cloned().collect();
+        let met = valued_map(&lhs).meet(&valued_map(&rhs));
+        assert_value_support_matches(&met, &expected, &universe);
+    }
+
+    #[test]
+    fn btm_test_subtract_oracle_basic() {
+        let lhs = path_set(&[&b"abc"[..], &b"abz"[..], &b"xy"[..]]);
+        let rhs = path_set(&[&b"abz"[..], &b"zz"[..]]);
+        let expected = reference_subtract(&lhs, &rhs);
+        let universe: BTreeSet<Vec<u8>> = lhs.union(&rhs).cloned().collect();
+        let subtracted = valued_map(&lhs).subtract(&valued_map(&rhs));
+        assert_value_support_matches(&subtracted, &expected, &universe);
+    }
+
+    #[test]
+    fn btm_test_meet_subtract_oracle_dense_fixture() {
+        let lhs = path_set(&[
+            &[0u8][..], &[1u8][..], &[2u8][..], &[3u8][..],
+            &[0u8, 1][..], &[1u8, 1][..], &[2u8, 1][..], &[3u8, 1][..],
+            &[0u8, 2][..], &[1u8, 2][..], &[2u8, 2][..], &[3u8, 2][..],
+            &[0u8, 3][..], &[1u8, 3][..], &[2u8, 3][..], &[3u8, 3][..],
+            &[0u8, 0, 1][..], &[1u8, 0, 1][..], &[2u8, 0, 1][..], &[3u8, 0, 1][..],
+        ]);
+        let rhs = path_set(&[
+            &[1u8][..], &[3u8][..], &[1u8, 1][..], &[3u8, 1][..], &[1u8, 0, 1][..],
+        ]);
+        let lhs_map = valued_map(&lhs);
+        let rhs_map = valued_map(&rhs);
+        let universe: BTreeSet<Vec<u8>> = lhs.union(&rhs).cloned().collect();
+
+        let met = lhs_map.meet(&rhs_map);
+        let subtracted = lhs_map.subtract(&rhs_map);
+
+        assert_value_support_matches(&met, &reference_meet(&lhs, &rhs), &universe);
+        assert_value_support_matches(&subtracted, &reference_subtract(&lhs, &rhs), &universe);
+    }
+
+    #[test]
+    fn btm_prefix_selector_admits_path_test() {
+        let selector_map = selector_map(&BTreeSet::from([vec![1u8, 2], vec![9u8]]));
+        let selector = selector_map.as_prefix_selector();
+
+        assert!(selector.admits_path([1u8, 2]));
+        assert!(selector.admits_path([1u8, 2, 3]));
+        assert!(selector.admits_path([9u8, 0]));
+        assert!(!selector.admits_path([1u8]));
+        assert!(!selector.admits_path([2u8]));
+    }
+
+    #[test]
+    fn btm_prefix_selector_normalization_test() {
+        let selector_map = selector_map(&BTreeSet::from([vec![1u8], vec![1u8, 2], vec![3u8, 4]]));
+        let selector = selector_map.as_prefix_selector();
+
+        assert!(!selector.is_normalized());
+
+        let normalized = selector.normalized();
+        let expected = BTreeSet::from([vec![1u8], vec![3u8, 4]]);
+        let universe: BTreeSet<Vec<u8>> = BTreeSet::from([vec![1u8], vec![1u8, 2], vec![3u8, 4]]);
+
+        assert!(normalized.as_prefix_selector().is_normalized());
+        assert_value_support_matches(&normalized, &expected, &universe);
+    }
+
+    #[test]
+    fn btm_restrict_by_selector_matches_restrict_test() {
+        let lhs = valued_map(&path_set(&[&b"abc"[..], &b"abz"[..], &b"xy"[..]]));
+        let selector_map = selector_map(&BTreeSet::from([b"ab".to_vec(), b"x".to_vec()]));
+
+        let via_plain = lhs.restrict(&selector_map);
+        let via_selector = lhs.restrict_by_selector(selector_map.as_prefix_selector());
+        let universe = BTreeSet::from([b"abc".to_vec(), b"abz".to_vec(), b"xy".to_vec()]);
+        let expected = actual_value_support(&via_plain);
+
+        assert_value_support_matches(&via_selector, &expected, &universe);
     }
 
     /// Tests values that are attached along the paths to other keys, and also tests the absence of keys
